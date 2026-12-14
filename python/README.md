@@ -1,5 +1,7 @@
 # Deploy to Agents for Python
 
+Version 0.6.0 includes `d2a agent brief --json`, `d2a citations` and `d2a questions`. Start with an explicitly selected project. See the SDK README for evidence privacy, offline preview and revision checks. The CLI uses the bundled JavaScript and requires Node.js 20+.
+
 The Python client runs on Python 3.10+. The included CLI also requires Node.js 20+ on PATH. It bundles the same JavaScript files as the npm release and does not download code at runtime.
 
 After installation, use `d2a --version` or `deploytoagents --help`. Run `d2a login`, then `d2a init --organization ORG --project example.com` in your application directory. Inspect `d2a agent context --json` and `d2a next --executable --json`. See the [complete workflow](https://github.com/saezbaldo/deploytoagents#autonomous-improvement-plan-050) for public verification and approval boundaries.

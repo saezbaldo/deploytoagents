@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "deploytoagents"
-version = "0.5.0"
+version = "0.6.0"
 description = "Deploy to Agents MCP client and Improvement Plan CLI (CLI requires Node.js 20+)"
 readme = "README.md"
 requires-python = ">=3.10"

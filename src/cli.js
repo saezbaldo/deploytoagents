@@ -9,9 +9,10 @@ import { dirname, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { DeployToAgentsClient } from "./index.js";
 import { agentCommand, isAgentCommand, resolveBinding, renderAgentResult } from "./agent.js";
+import { discoveryWork, workFlags, isDiscoveryWork, renderWork } from "./discovery-work.js";
 import { actionPlanMarker, credentialOriginMatches, isDirectoryCheck, listingChecksAvailable, listingFreshnessUnknownMarker, listingRecheckMarker, listingRechecks, nextImprovementAction, readOnlyNextMarker, renderImprovementResult } from "./improvement-plan.js";
 
-const VERSION = "0.5.0";
+const VERSION = "0.6.0";
 const DEFAULT_API = "https://deploytoagents.com";
 // Remote error messages are untrusted. Keep only in-memory values needed to
 // prevent an API or identity endpoint from reflecting a credential into logs.
@@ -50,6 +51,16 @@ Usage:
   d2a action verify <action-id> --project <hostname> [--url <public-url>] [--confirm-registry-identity]
   d2a init --project <hostname> [--organization <id|slug>]
   d2a agent context [--json]
+  d2a agent brief [--question <exact-text>] [--limit <pages>] [--json]
+  d2a citations [--question <exact-text>] [--limit <pages>] [--json]
+  d2a questions list [--library-version <N>]
+  d2a questions preview --project <hostname> --input <file|-> [import defaults]
+  d2a questions import --input <file|-> --revision <N> [import defaults]
+  d2a questions review <id> --status pending|approved|branded|excluded --intent <text> --group <text> --revision <N>
+  d2a questions freeze|fork --revision <N>
+  Import defaults: --source <code> --date YYYY-MM-DD --reference <text> --language <code> --market <code> --intent <text>
+  Use --project and --organization or a bound directory. Preview is offline and needs --project.
+  For review use --group "" to clear the group.
   d2a agent run [--refresh | --audit-id <id>] [--wait] [--json]
   d2a next --executable
   d2a action implemented <id> [--commit <sha>] [--url <public-url>]
@@ -109,9 +120,9 @@ function parseArgs(argv) {
       if (options[value.slice(2)]) throw new CliError("invalid_arguments", `${value} may be supplied only once.`, 2);
       options[value.slice(2)] = true;
     }
-    else if (["--api", "--endpoint", "--input", "--project", "--organization", "--url", "--commit", "--reason", "--depends-on", "--audit-id"].includes(value)) {
+    else if (["--api", "--endpoint", "--input", "--project", "--organization", "--url", "--commit", "--reason", "--depends-on", "--audit-id", ...workFlags].includes(value)) {
       const next = argv[++index];
-      if (!next || next.startsWith("--")) throw new CliError("invalid_arguments", `${value} requires a value.`, 2);
+      if ((!next && !(value === "--group" && next === "")) || next.startsWith("--")) throw new CliError("invalid_arguments", `${value} requires a value.`, 2);
       if (value !== "--api" && value !== "--endpoint" && options[value.slice(2)] !== undefined)
         throw new CliError("invalid_arguments", `${value} may be supplied only once.`, 2);
       options[value.slice(2)] = next;
@@ -227,6 +238,7 @@ async function fetchJson(url, init = {}) {
     const error = new CliError(response.status === 401 ? "not_authenticated" : "remote_error", message,
       response.status === 401 ? 3 : 1, response.status >= 500);
     error.httpStatus = response.status;
+    if (typeof body?.error === "string") error.remoteCode = body.error;
     throw error;
   }
   return body;
@@ -499,6 +511,12 @@ async function execute(parsed) {
     throw new CliError("invalid_arguments", "--confirm-registry-identity is only supported by `d2a action verify`.", 2);
   if (options.version) return { text: VERSION };
   if (options.help || !command) return { text: HELP };
+  if (isDiscoveryWork(parsed)) return discoveryWork(parsed, {
+    CliError, projectHostname, configHome: dirname(credentialsPath()),
+    request: (path, init) => scopedRequest(options, "/api/dashboard" + path, init),
+  });
+  if (workFlags.some(flag => options[flag.slice(2)] !== undefined))
+    throw new CliError("invalid_arguments", "Unexpected discovery option.", 2);
   const agent = isAgentCommand(parsed);
   if (agent || isImprovementCommand(parsed) || (command === "plan" && !args.length)) {
     const services = {
@@ -537,6 +555,8 @@ try {
   const parsed = parseArgs(process.argv.slice(2));
   const result = await execute(parsed);
   if (parsed.options.version || parsed.options.help || !parsed.command) process.stdout.write(`${result.text}\n`);
+  else if (isDiscoveryWork(parsed) && !parsed.options.json)
+    process.stdout.write(`${renderWork(result)}\n`);
   else if (isAgentCommand(parsed) && !parsed.options.json)
     process.stdout.write(`${renderAgentResult(result)}\n`);
   else if (isImprovementCommand(parsed) && !parsed.options.json)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Add offline evidence preview, private library history, revision-checked import, review, freeze and fork.
+- Rank external citations by exact question and prepare a website brief using the existing Improvement Plan.
+- Share the dashboard import and ranking rules across both CLI distributions.
+
 ## 0.5.0 — 2026-12-14
 
 - Include both CLI names in the Python package using the same Node.js implementation.

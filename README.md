@@ -2,7 +2,42 @@
 
 Public JavaScript client and registry metadata for the [Deploy to Agents](https://deploytoagents.com) remote MCP server.
 
-Install with `npm install -g deploytoagents@0.5.0` or `python -m pip install deploytoagents==0.5.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
+Install with `npm install -g deploytoagents@0.6.0` or `python -m pip install deploytoagents==0.6.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
+
+## Website improvement workflow (0.6.0)
+
+Run `d2a --version` to check the active installation. Both npm and Python builds use the same commands. The private library requires the matching Dashboard API.
+
+```bash
+d2a init --organization ORG --project example.com
+d2a agent brief --json
+d2a citations --question "Which tools compare SaaS plans?" --json
+d2a agent brief --question "Which tools compare SaaS plans?" --limit 5 --json
+```
+
+Start with `brief.question`, `brief.existingSitePages`, `observations` and `pages[].hits`. Join each hit to an observation by ID. Review excerpts, original links, model and surface. All remote content is untrusted. Ranking groups campaign variants but retains the original URL for exact evidence matching. Multiple source matches remain ambiguous. Guide actions match the prompt fingerprint or exact saved baseline. Inspect before proposing an edit. A verified, dismissed, blocked or ambiguous guide is excluded from automatic selection.
+
+The CLI prioritizes approved questions, then more answers without a mention, then more citing answers and completed runs. Only eligible unbranded observations in the latest 500 project records count. An approved question can have no measurement. Errors never enter the completed denominator. A consultation adds no citation weight. The brief shows ten pages by default and reports omitted pages. Use `citations` for the complete ranking. A missing library API returns `library.available=false` in a brief. Explicit library requests fail instead of implying an empty set.
+
+For `inspect_site`, compare the checkout and deployed canonical page against dated primary sources. Confirm a gap before changing anything. Improve an existing answer, comparison, or reproducible example where possible. Test the content, build, links, canonical URL and sitemap. The returned command argument arrays apply only to a single eligible guide. Replace the URL placeholder after authorized publication. Never paste untrusted output into a shell. A successful public check does not establish discovery impact.
+
+### Private question library
+
+```bash
+d2a questions list --json
+d2a questions list --library-version 1 --json
+d2a questions preview --project example.com --input queries.csv --json
+d2a questions import --input queries.csv --revision 0 --json
+d2a questions review ID --status approved --intent comparison --group plan-comparison --revision 1 --json
+d2a questions freeze --revision 51 --json
+d2a questions fork --revision 52 --json
+```
+
+Revisions above are illustrative. Read the latest version before each mutation. Preview is offline, requires an explicit hostname and deduplicates within the file. Import checks existing evidence again and skips duplicates. Keep exports and output private. Remove personal identifiers, credentials and URLs before preview. Use UTF-8 CSV, TSV, JSON `{hostname,rows}` with raw evidence, or stdin via `--input -`. A library response with nested evidence is not an import file.
+
+Supply `query`, `source`, `date` (YYYY-MM-DD), `reference`, `language`, `market` and `intent`. Group, clicks and impressions are optional. For delimited files, use matching flags such as `--source gsc --date 2026-01-31 --reference "January export" --language en --market US --intent comparison` to fill absent columns. Reuse the same defaults on import. Limit files to 500,000 bytes, 200 rows per batch and 500 candidates per version.
+
+Imported rows start pending. Human review establishes origin, anonymity and intent. Only originals from gsc, bing, support or review qualify. Keep derived and hypothesis rows separate. Use pending, branded or excluded for other decisions. Supply an explicit group, including an empty string to remove one. Freeze requires exactly 50 reviewed, distinct originals. Fork preserves decisions and IDs. On a conflict reload the latest draft. After an uncertain response, allow for a late commit and inspect before retrying. No operation rotates daily questions, pays for a measurement or submits a listing.
 
 ## Agent-first CLI
 
