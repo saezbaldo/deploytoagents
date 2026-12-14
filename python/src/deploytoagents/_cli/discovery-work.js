@@ -1,4 +1,6 @@
 import { createReadStream } from "node:fs";
+import { siteViews, renderSiteViews, validateSiteFilters } from "./site-views.js";
+import { parseScenario, modelBudget, renderBudget } from "./placement-budget.js";
 import { access, portfolio, resolveBinding } from "./agent.js";
 import { citationOpportunities, isUnbrandedIntent, previewImport, sources, retiredSource } from "./discovery-contract.js";
 
@@ -8,10 +10,11 @@ const operations = {
   list: ["library-version"], preview: ["input", ...defaults], import: ["input", "revision", ...defaults],
   review: ["revision", "intent", "group", "status"], freeze: ["revision"], fork: ["revision"],
   brief: ["question","limit"], citations: ["question","limit"],
+  budget: ["question","input"], "site-views": ["channel","guide"],
 };
 export const workFlags = [...new Set(Object.values(operations).flat())].filter(f => f !== "input").map(f => "--" + f);
 export const isDiscoveryWork = ({ command, args }) =>
-  ["questions", "citations"].includes(command) || command === "agent" && args[0] === "brief";
+  ["questions", "citations", "site-views"].includes(command) || command === "agent" && args[0] === "brief";
 
 const validId = id => typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(id);
 const statuses = ["pending", "approved", "branded", "excluded"];
@@ -19,12 +22,14 @@ const number = n => Number.isSafeInteger(n) && n >= 0 && n <= 2147483647;
 const present = s => typeof s === "string" && s.trim().length > 0;
 const key = s => s.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").replace(/^[ ?¿!.！？]+|[ ?¿!.！？]+$/g, "");
 function validate({command, args, options:o}, fail) {
-  const op = command === "citations" ? "citations" : args[0];
+  const op = command === "citations" ? (args[0] === "budget" ? "budget" : "citations") :
+    command === "site-views" ? command : args[0];
   const fields = operations[op];
-  if (!Object.hasOwn(operations, op) || (command === "questions" && ["brief","citations"].includes(op)) ||
-      args.length !== (op === "review" ? 2 : op === "citations" ? 0 : 1) ||
+  if (!Object.hasOwn(operations, op) || (command === "questions" && ["brief","citations","budget","site-views"].includes(op)) ||
+      args.length !== (op === "review" ? 2 : ["citations","site-views"].includes(op) ? 0 : 1) ||
       Object.keys(o).some(k => !["api","endpoint","project","organization","json","scope","binding", ...fields].includes(k)))
     fail("Invalid discovery command or options. See d2a --help.");
+  if (op === "site-views") validateSiteFilters(o,fail);
   if (fields.includes("input") && !o.input) fail("Supply --input <file|->.");
   for (const k of ["revision","library-version"]) {
     if (k === "revision" ? !fields.includes(k) : o[k] === undefined) continue;
@@ -156,7 +161,7 @@ function actionRef(a) {
     progress:a.execution?.progress?.stage, verifiedUrl:safeUrl(a.verifiedUrl)};
 }
 
-function report(project, plan, recent, requested, lib, brief, CliError, limit) {
+function report(project, plan, recent, requested, lib, brief, CliError, limit, scenario) {
   const hostname = project.hostname;
   if (!Array.isArray(recent) || plan.hostname !== hostname || !Array.isArray(plan.actions) ||
       plan.actions.some(a => !validId(a?.id)) || recent.some(r => !present(r?.hostname)))
@@ -221,6 +226,8 @@ function report(project, plan, recent, requested, lib, brief, CliError, limit) {
   const filter = requested ?? selected?.prompt;
   const scope = runs.filter(r => !filter || r.prompt === filter);
   const {completed,outcomes,withExternalCitation,ranked} = citationOpportunities(hostname,scope);
+  if (scenario) return {schemaVersion:1,hostname,question:filter ?? null,window:{limit:500,returned:window.length},
+    outcomes,withExternalCitation,simulation:modelBudget(scenario,ranked,completed,CliError)};
   const pages = ranked.slice(0,limit ? Number(limit) : brief ? 10 : ranked.length).map(({hits,...page}) => ({...page,citingRuns:hits.length,hits:hits.map(({run,url}) => {
     const matches = [...(index.get(safeUrl(url))?.values() ?? [])];
     return {observationId:run.id,url,match:matches.length > 1 ? "ambiguous" : matches.length ? "unique" : "none",actions:matches};
@@ -244,6 +251,8 @@ function report(project, plan, recent, requested, lib, brief, CliError, limit) {
   } : null;
   return {...answer, brief:selected ? {
     commands,
+    measurement:["d2a","site-views",...scopeArgs],
+    placementScenario:["d2a","citations","budget","--question",selected.prompt,"--input","-",...scopeArgs],
     mode:actionable ? "inspect_site" : "review_only", question:selected.prompt, intent:selected.intent,
     language:buyer?.evidence.language ?? project.projectLanguage, market:buyer?.evidence.market,
     evidence:selected.evidence, guideActions:selected.guides, existingSitePages:[...(owned.get(filter) ?? [])],
@@ -269,6 +278,7 @@ export async function discoveryWork(parsed,services) {
   if (!offline) await resolveBinding(parsed,services);
   if (!o.project) fail("Supply --project or bind the current directory. Offline preview requires --project.");
   const raw = o.input && await readImport(o,CliError);
+  const scenario = op === "budget" ? parseScenario(raw,o,CliError) : undefined;
   const fields = Object.fromEntries(defaults.filter(k => o[k] !== undefined).map(k => [k,o[k]]));
   const preview = existing => {
     try { return previewImport(raw,o.project,fields,existing); }
@@ -278,7 +288,8 @@ export async function discoveryWork(parsed,services) {
   if (op === "import") preview([]);
   const {project} = o.scope ?? await portfolio(o,services);
   if (project.ownershipStatus !== "verified") throw new CliError("ownership_required","Verify project ownership first.");
-  if (op === "brief" || op === "citations") {
+  if (op === "site-views") return siteViews(project,o,services);
+  if (op === "brief" || op === "citations" || op === "budget") {
     let lib;
     if (op === "brief") {
       try { lib = await library(o,services); }
@@ -286,8 +297,8 @@ export async function discoveryWork(parsed,services) {
     }
     const query = "?" + new URLSearchParams({hostname:o.project});
     const discovery = await request("/discovery" + query);
-    const plan = await request("/improvement-plan" + query);
-    return report(project,plan,discovery.recent,o.question,lib,op === "brief",CliError,o.limit);
+    const plan = scenario ? {hostname:o.project,actions:[]} : await request("/improvement-plan" + query);
+    return report(project,plan,discovery?.recent,o.question,lib,op === "brief",CliError,o.limit,scenario);
   }
   if (op !== "list" && access(project)) throw new CliError("insufficient_permissions","The library is read-only.");
   const current = await library(o,services);
@@ -296,7 +307,9 @@ export async function discoveryWork(parsed,services) {
 
 export function renderWork(result) {
   const lines = [];
-  if (result.rows) {
+  if (result.pageViews) return renderSiteViews(result);
+  if (result.simulation) lines.push(...renderBudget(result));
+  else if (result.rows) {
     lines.push(result.hostname, result.offline ? "Offline preview · duplicates within file: " + result.duplicates :
       "Version " + result.version + " · revision " + result.revision + " · approved " + result.approved + "/50" +
         (result.frozen ? " · frozen" : " · draft"));

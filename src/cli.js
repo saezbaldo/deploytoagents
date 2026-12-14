@@ -12,7 +12,7 @@ import { agentCommand, isAgentCommand, resolveBinding, renderAgentResult } from 
 import { discoveryWork, workFlags, isDiscoveryWork, renderWork } from "./discovery-work.js";
 import { actionPlanMarker, credentialOriginMatches, isDirectoryCheck, listingChecksAvailable, listingFreshnessUnknownMarker, listingRecheckMarker, listingRechecks, nextImprovementAction, readOnlyNextMarker, renderImprovementResult } from "./improvement-plan.js";
 
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 const DEFAULT_API = "https://deploytoagents.com";
 // Remote error messages are untrusted. Keep only in-memory values needed to
 // prevent an API or identity endpoint from reflecting a credential into logs.
@@ -53,6 +53,8 @@ Usage:
   d2a agent context [--json]
   d2a agent brief [--question <exact-text>] [--limit <pages>] [--json]
   d2a citations [--question <exact-text>] [--limit <pages>] [--json]
+  d2a citations budget --input <scenario.json|-> [--question <exact-text>] [--json]
+  d2a site-views [--channel <source>] [--guide <slug>] [--json]
   d2a questions list [--library-version <N>]
   d2a questions preview --project <hostname> --input <file|-> [import defaults]
   d2a questions import --input <file|-> --revision <N> [import defaults]

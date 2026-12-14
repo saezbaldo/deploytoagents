@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- Add read-only `site-views` with separate test counts, source and guide filters, and optional Customer Zero attribution.
+- Compare shortlisted citation fees locally with `citations budget`. Reuse dashboard coverage rules in both distributions.
+- Include scoped follow-up arguments in website briefs.
+
 ## 0.7.0
 
 - Verify previously authorized MCP Registry and Glama listings with `plan verify --listings <server.json>`. Keep publication, presence, description changes and discovery outcomes separate.

@@ -1,6 +1,6 @@
 # Deploy to Agents for Python
 
-Version 0.7.0 adds `d2a plan verify --listings path/to/server.json --json` for projects with a previously confirmed MCP Registry identity. It checks public listing evidence without publishing or claiming ownership. The CLI also includes `d2a agent brief --json`, `d2a citations` and `d2a questions`. Start with an explicitly selected project. See the SDK README for evidence privacy, offline preview and revision checks. The CLI uses the bundled JavaScript and requires Node.js 20+.
+Version 0.8.0 adds `d2a site-views --json` and `d2a citations budget --input offers.json --json`. The SDK README documents the project-scoped fee file and consented measurement limits. The shared CLI includes `d2a plan verify --listings path/to/server.json --json`, `d2a agent brief --json`, `d2a citations` and `d2a questions`. Start with an explicitly selected project. See the SDK README for evidence privacy, offline preview and revision checks. The CLI uses the bundled JavaScript and requires Node.js 20+.
 
 The Python client runs on Python 3.10+. The included CLI also requires Node.js 20+ on PATH. It bundles the same JavaScript files as the npm release and does not download code at runtime.
 

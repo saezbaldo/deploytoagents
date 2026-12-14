@@ -14,7 +14,7 @@ const evidence = {text:prompt,source:"gsc",date:"2026-01-01",reference:"January"
 const entry = {id:"q1",evidence,status:"approved",group:"prices",intent:"comparison"};
 const url = "https://docs.example.org/Plans?utm_source=test#prices";
 
-async function setup(t) {
+async function setup(t,hostname = "example.com") {
   const home = await mkdtemp(join(tmpdir(),"d2a-questions-"));
   const s = {calls:[], writes:[],role:"operator", recent:[], actions:[],
     lib:{hostname,version:2,revision:4,frozen:false,approved:1,rows:[entry]}};
@@ -27,6 +27,12 @@ async function setup(t) {
     if (route.pathname.endsWith("/portfolio")) return send({user:{id:"user"},organization:{id:org,role:s.role},
       apps:[{hostname,productId:"app-"+org,name:"Example",ownershipStatus:"verified",projectLanguage:"en"}]});
     if (req.method === "GET") assert.equal(route.searchParams.get("hostname"),hostname);
+    if (route.pathname.endsWith("/site-views")) {
+      assert.equal(req.method,"GET");
+      assert.equal(req.headers["x-deploytoagents-entry"],undefined);
+      assert.equal(route.search,"?hostname="+hostname);
+      return send(s.views,s.viewStatus);
+    }
     if (route.pathname.endsWith("/discovery")) return send({recent:s.recent});
     if (route.pathname.endsWith("/improvement-plan")) return send({hostname,actions:s.actions});
     assert.equal(route.pathname,"/api/dashboard/discovery/buyer-questions");
@@ -77,6 +83,102 @@ async function setup(t) {
   };
   return s;
 }
+
+const site = "ab".repeat(32);
+const view = {channel:"chatgpt",guide:"demo",views:10,test:false,lastSeen:"2026-12-14T08:15:00Z"};
+
+test("site views keep tests, non-AI sources and cohort denominators separate",async t=>{
+  const s=await setup(t,"deploytoagents.com");
+  s.role="viewer";
+  s.views={hostname:"deploytoagents.com",site,rows:[{...view,user:"private"}, {...view,test:true,views:99},
+    {...view,channel:"campaign",views:3}],truncated:true,attribution:{daysUtc:30,truncated:false,rows:[
+    {channel:"chatgpt",guide:"demo",registrations:2,activations:2,secret:"private"},
+    {channel:"claude",guide:"",registrations:8,activations:1},
+    ...["unknown","other","conflict","campaign"].map(channel=>({channel,guide:"",registrations:5,activations:0}))
+  ]}};
+  const r=await s.run(["site-views"]);
+  assert.equal(r.pageViews.total,13);
+  assert.equal(r.pageViews.ai,10);
+  assert.equal(r.tests.total,99);
+  assert.equal(r.pageViews.truncated,true);
+  assert.equal(r.attribution.truncated,false);
+  assert.equal(r.attribution.totals.activationRate,0.1);
+  assert.equal(r.attribution.ai.activationRate,0.3);
+  assert.equal(r.attribution.rows.length,6);
+  assert.equal(r.attribution.rows[1].guide,"");
+  for(const text of [JSON.stringify(r),await s.run(["site-views"],{human:true})]) {
+    assert.ok(!text.includes(site) && !text.includes("private") && !text.includes("app-alpha"));
+  }
+  const filtered=await s.run(["site-views","--channel","chatgpt","--guide","demo"]);
+  assert.equal(filtered.attribution.totals.activationRate,1);
+  assert.equal(filtered.pageViews.rows.length,1);
+  assert.ok(s.calls.every(c=>c.org==="alpha" && /\/(portfolio|site-views)$/.test(c.path)));
+  s.views.attribution={daysUtc:30,rows:[],truncated:true};
+  const empty=await s.run(["site-views"]);
+  assert.equal(empty.attribution.available,true);
+  assert.equal(empty.attribution.totals.activationRate,null);
+  assert.equal(empty.attribution.truncated,true);
+  for(const bad of [-1,0.5,2,Number.MAX_SAFE_INTEGER+1]){
+    s.views.attribution.rows=[{channel:"other",guide:"",registrations:1,activations:bad}];
+    await s.run(["site-views"],{error:"invalid_response"});
+  }
+});
+
+test("site measurement rejects other projects, malformed groups and unavailable responses",async t=>{
+  const s=await setup(t);
+  await s.run(["site-views","--channel","invalid"],{error:"invalid_arguments"});
+  assert.equal(s.calls.length,0);
+  const ok={hostname,site,rows:[{...view,test:true}],truncated:false};
+  s.views=ok;
+  const r=await s.run(["site-views"]);
+  assert.equal(r.pageViews.total,0);
+  assert.equal(r.tests.total,10);
+  assert.equal(r.attribution.available,false);
+  s.views={...ok,attribution:null};
+  assert.match(await s.run(["site-views"],{human:true}),/Attribution unavailable/);
+  for(const payload of [{hostname:"elsewhere.com"},{organizationId:"beta"},{site:"bad"},
+      {rows:[{...view,views:-1}]},{rows:[view,view]}, {rows:Array(501).fill(view)},
+      {attribution:{daysUtc:30,rows:[],truncated:false}}]){
+    s.views={...ok,...payload};
+    await s.run(["site-views"],{error:"invalid_response"});
+  }
+  for(const [status,error] of [[404,"site_views_unavailable"],[403,"insufficient_permissions"],[500,"site_views_failed"]]){
+    s.viewStatus=status;
+    s.views={message:"private"};
+    await s.run(["site-views"],{error});
+  }
+});
+
+test("budget optimizes the scoped citation set locally and checks prices before contact",async t=>{
+  const s=await setup(t);
+  const args=["citations","budget","--input","-","--question",prompt];
+  const a="https://docs.example.org/Plans",b="https://b.example.org/",c="https://c.example.org/";
+  const quote={hostname,currency:"USD",months:2,budget:"10.00",offers:[
+    {page:a,amount:"5",monthly:true},{page:b,amount:"0"},{page:c,amount:""}]};
+  for (const invalid of [{hostname:"another.org"},{months:13},{currency:"XXX"},{budget:"-1"},
+        {offers:[{page:a,amount:"1.001"}]},{offers:Array(17).fill(quote.offers[0])},
+        {offers:[quote.offers[0],quote.offers[0]]}]){
+    await s.run(args,{input:JSON.stringify({...quote,...invalid}),error:"invalid_input"});
+  }
+  assert.equal(s.calls.length,0);
+  const run={hostname,prompt,intentLevel:"category",surface:"api",model:"A",outcome:"not-mentioned",
+    observedAt:"2026-01-02T00:00:00Z",citations:[url,b,c],sources:[]};
+  s.recent=[{...run,id:"one"},{...run,id:"two",citations:[a]},{...run,id:"three",citations:[],sources:[a]},
+    {...run,id:"four",outcome:"error"},{...run,id:"five",prompt:"Other"}];
+  const input=JSON.stringify(quote);
+  const {simulation:r}=await s.run(args,{input});
+  assert.equal(r.total,1000);
+  assert.equal(r.completed,3);
+  assert.equal(r.count,2);
+  // The free page adds no answers to the paid page. Equal coverage and cost prefer fewer placements.
+  assert.deepEqual(r.picks.map(p=>p.additional),[["one","two"]]);
+  assert.deepEqual(r.skipped,[b]);
+  assert.deepEqual(r.missing,[c]);
+  assert.match(await s.run(args,{input,human:true}),/USD 10.00/);
+  await s.run(args,{input:JSON.stringify({...quote,offers:[{page:"https://missing.org/",amount:"0"}]}),error:"unmatched_page"});
+  assert.ok(s.calls.every(c=>/\/(portfolio|discovery)$/.test(c.path)));
+  assert.deepEqual(s.writes,[]);
+});
 
 test("offline preview validates, strips extra fields and deduplicates without contacting the workspace",async t=>{
   const s=await setup(t);

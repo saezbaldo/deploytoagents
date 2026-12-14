@@ -202,3 +202,70 @@ export function citationOpportunities(hostname, observations, question = "") {
   const completed = outcomes.mentioned + outcomes.recommended + outcomes["not-mentioned"];
   return { questions: [...questions].sort(), completed, outcomes, withExternalCitation, ranked };
 }
+
+// Only accept normalized rows from the current project's citationOpportunities.
+// A scenario compares base fees over the same horizon, in one currency.
+export const maxCandidates = 16;
+
+export function minorUnits(text) {
+  if (typeof text !== "string" || !/^\d{1,9}([.,]\d{1,2})?$/.test(text.trim())) return null;
+  const [whole, fraction = ""] = text.trim().split(/[.,]/);
+  return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+}
+
+
+export function citationBudget(ranked, offers, budget, months) {
+  const cap = minorUnits(budget);
+  if (cap === null || !Number.isInteger(months) || months < 1 || months > 12) {
+    throw new RangeError("Invalid spend limit or duration");
+  }
+  const rows = ranked.filter(row => offers.has(row.page));
+  if (rows.length > maxCandidates) throw new RangeError("Shortlist too large");
+  const missing = [], over = [], candidates = [];
+  for (const { page, hits } of rows) {
+    const offer = offers.get(page);
+    const price = minorUnits(offer?.amount);
+    if (price === null || typeof offer?.monthly !== "boolean") {
+      missing.push(page);
+      continue;
+    }
+    const cost = price * (offer.monthly ? months : 1);
+    if (cost > cap) {
+      over.push(page);
+      continue;
+    }
+    const ids = [...new Set(hits.map(hit => hit.run.id))];
+    candidates.push({ page, ids, cost });
+  }
+
+  const covered = new Set();
+  const chosen = [];
+  let best = { count: 0, total: 0, picks: [] };
+  function search(start, total) {
+    if (covered.size > best.count || (covered.size === best.count &&
+        (total < best.total || (total === best.total && chosen.length < best.picks.length)))) {
+      best = { count: covered.size, total, picks: chosen.slice() };
+    }
+    for (let index = start; index < candidates.length; index++) {
+      const row = candidates[index];
+      if (total + row.cost > cap) continue;
+      const added = row.ids.filter(id => !covered.has(id));
+      if (!added.length) continue;
+      for (const id of added) covered.add(id);
+      chosen.push(row);
+      search(index + 1, total + row.cost);
+      chosen.pop();
+      for (const id of added) covered.delete(id);
+    }
+  }
+  search(0, 0);
+
+  // Explain the chosen set starting with the cheapest placements.
+  const picks = best.picks.sort((a,b) => a.cost - b.cost || b.ids.length - a.ids.length).map(row => {
+    const additional = row.ids.filter(id => !covered.has(id));
+    for (const id of additional) covered.add(id);
+    return { page: row.page, cost: row.cost, hits: row.ids.length, additional };
+  });
+  return { cap, months, total: best.total, count: best.count, picks, missing, over,
+    skipped: candidates.filter(row => !best.picks.includes(row)).map(row => row.page) };
+}

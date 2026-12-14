@@ -2,7 +2,48 @@
 
 Public JavaScript client and registry metadata for the [Deploy to Agents](https://deploytoagents.com) remote MCP server.
 
-Install with `npm install -g deploytoagents@0.7.0` or `python -m pip install deploytoagents==0.7.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
+Install with `npm install -g deploytoagents@0.8.0` or `python -m pip install deploytoagents==0.8.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
+
+## Site measurement and placement budgets (0.8.0)
+
+Site measurement is initially enabled only for the verified deploytoagents.com workspace. The citation budget simulator works independently of site measurement. Choose a verified project and workspace explicitly or use a previously verified binding.
+
+```sh
+d2a site-views --project example.com --organization ORG --json
+d2a site-views --project example.com --organization ORG --channel chatgpt --guide pricing --json
+d2a citations --project example.com --organization ORG --json
+d2a citations budget --project example.com --organization ORG --input offers.json --json
+```
+
+### Read aggregate evidence
+
+The site report covers 30 UTC calendar days including today. `pageViews` excludes `tests`. Both use the same 500-group window. Repeated page views can include bots. The optional Customer Zero cohort has its own limit of 500 groups. Treat totals for any section with `truncated:true` as partial. Filters apply to the returned groups. `ai` counts only ChatGPT, Perplexity, Claude, Gemini, Grok and Copilot. All other channels remain separate in the rows.
+
+Only the configured deploytoagents.com project can receive linked account counts. `attribution.available:false` means unavailable. Empty rows on an available report mean no linked registrations in the returned selection. A blank guide means no guide was recorded. Activation is the account’s first project save in the initial workspace. The activation rate is a fraction based on summed accounts, or null without registrations. First consented browser signals cannot establish causation. Keep page views, citations and advertising conversions separate.
+
+A disabled route or unavailable project can return `site_views_unavailable`. The CLI never installs a tracker or sends test traffic. It omits the installation key and account identifiers.
+
+### Compare fees locally
+
+Copy exact `pages[].page` values from `citations`. For a single question use the same `--question` on both commands. An optional `question` in the file must match that flag. Replace the fictional URLs below before running. Use `--input -` for stdin.
+
+```json
+{
+  "hostname": "example.com",
+  "currency": "USD",
+  "months": 3,
+  "budget": "150.00",
+  "offers": [
+    {"page": "https://directory.example.org/tools", "amount": "25", "monthly": true},
+    {"page": "https://reviews.example.org/list", "amount": "0"},
+    {"page": "https://other.example.org/", "amount": ""}
+  ]
+}
+```
+
+Supply 1–16 distinct pages from the current ranking, one currency (USD, EUR or ARS), 1–12 months and a total budget. Use decimal strings with up to two fractional digits. Fees are one-time unless `monthly` is true. Zero is free. Blank or omitted fees are unknown. The CLI fetches discovery evidence and keeps fees local.
+
+`simulation` reports costs in minor units. It maximizes distinct historical completed answers covered, then minimizes cost and page count. `picks[].additional` lists observation IDs counted once, cheapest first. `missing`, `over` and `skipped` separate unknown fees, excessive fees and other unselected pages. Coverage is historical and does not predict traffic or authorize purchases. The agent brief includes argument arrays for both checks. Treat them as data and pass them without shell interpolation.
 
 ## Verify public MCP listings (0.7.0)
 
@@ -19,7 +60,7 @@ Look for `listingVerification` on eligible actions. Description updates require 
 
 ## Website improvement workflow (0.6.0)
 
-Run `d2a --version` to check the active installation. Both npm and Python builds use the same commands. The private library requires the matching Dashboard API.
+Use `d2a --version` to check the active installation. Both npm and Python builds use the same commands. The private library requires the matching Dashboard API.
 
 ```bash
 d2a init --organization ORG --project example.com
