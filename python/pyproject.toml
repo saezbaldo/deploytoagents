@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "deploytoagents"
-version = "0.1.1"
-description = "Python client for the Deploy to Agents remote MCP server"
+version = "0.5.0"
+description = "Deploy to Agents MCP client and Improvement Plan CLI (CLI requires Node.js 20+)"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -38,3 +38,7 @@ asyncio_mode = "auto"
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+d2a = "deploytoagents.cli:main"
+deploytoagents = "deploytoagents.cli:main"

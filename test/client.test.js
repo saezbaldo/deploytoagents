@@ -18,6 +18,11 @@ test("rejects cleartext non-local MCP endpoints", () => {
   );
 });
 
+test("rejects non-HTTP localhost schemes and embedded credentials", () => {
+  for (const endpoint of ["ftp://localhost:3000/mcp", "https://user:pass@example.com/mcp", "http://user@127.0.0.1:3000/mcp"])
+    assert.throws(() => new DeployToAgentsClient({ endpoint }), /must use HTTPS/);
+});
+
 test("allows local development endpoints", () => {
   const client = new DeployToAgentsClient({ endpoint: "http://localhost:3000/mcp" });
   assert.equal(client.endpoint.hostname, "localhost");

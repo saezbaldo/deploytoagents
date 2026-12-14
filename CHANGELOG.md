@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.5.0 — 2026-12-14
+
+- Include both CLI names in the Python package using the same Node.js implementation.
+
+- Includes the previous 0.4.2 candidate. Bind a working directory to a selected workspace and project.
+- Read agent context, check existing work, select executable actions, save blockers and implementation evidence, resume a scoped audit and verify a batch.
+- Requires the matching dashboard API with execution metadata for agent progress. Existing project commands and MCP commands remain available.
+
+## 0.4.2 — local release candidate, not published
+
+- Add shared improvement-plan commands for authenticated projects; keep the legacy audit-ID plan.
+- Resolve an unambiguous workspace or require an explicit organization for scoped commands.
+- Bind stored credentials to their API origin across authenticated commands and reject redirects.
+- Display historical directory evidence and observational comparisons without implying causation.

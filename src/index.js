@@ -28,9 +28,10 @@ export class DeployToAgentsClient {
   #token;
   #clientInfo;
 
-  constructor({ endpoint = DEFAULT_ENDPOINT, clientName = "deploytoagents", clientVersion = "0.4.1", token } = {}) {
+  constructor({ endpoint = DEFAULT_ENDPOINT, clientName = "deploytoagents", clientVersion = "0.5.0", token } = {}) {
     const parsed = new URL(endpoint);
-    if (parsed.protocol !== "https:" && parsed.hostname !== "localhost" && parsed.hostname !== "127.0.0.1")
+    if (parsed.username || parsed.password || !(parsed.protocol === "https:" ||
+        (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"))))
       throw new TypeError("The MCP endpoint must use HTTPS unless it is local development");
     this.endpoint = parsed;
     this.#token = token;
@@ -40,6 +41,7 @@ export class DeployToAgentsClient {
   async #send(payload) {
     const response = await fetch(this.endpoint, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
