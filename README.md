@@ -2,7 +2,20 @@
 
 Public JavaScript client and registry metadata for the [Deploy to Agents](https://deploytoagents.com) remote MCP server.
 
-Install with `npm install -g deploytoagents@0.6.0` or `python -m pip install deploytoagents==0.6.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
+Install with `npm install -g deploytoagents@0.7.0` or `python -m pip install deploytoagents==0.7.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
+
+## Verify public MCP listings (0.7.0)
+
+After an editor has confirmed the exact Registry identity for this project, use the published server manifest from the local repository.
+
+```sh
+d2a agent context --project example.com --organization ORG --json
+d2a plan verify --listings distribution/mcp/server.json --project example.com --organization ORG --json
+```
+
+The command sends only the public name, version, description and HTTPS endpoint of a single Streamable HTTP remote. It does not publish a listing or confirm ownership. Use a trusted local file. The API checks the active latest Registry version and the endpoint on the project's domain. For a Glama connector it also checks the exact canonical URL and the labeled endpoint. A presence check can succeed while Glama is still importing a description.
+
+Look for `listingVerification` on eligible actions. Description updates require an exact match to the manifest and a change from the project's saved public description. Unchanged, missing, ambiguous or stale evidence cannot close the action. Recheck after propagation. `no_eligible_listings` means no eligible open actions, including when prior identity confirmation is missing. Inspect the plan before requesting any identity decision. A listing check cannot establish ranking or recommendation impact.
 
 ## Website improvement workflow (0.6.0)
 

@@ -12,7 +12,7 @@ import { agentCommand, isAgentCommand, resolveBinding, renderAgentResult } from 
 import { discoveryWork, workFlags, isDiscoveryWork, renderWork } from "./discovery-work.js";
 import { actionPlanMarker, credentialOriginMatches, isDirectoryCheck, listingChecksAvailable, listingFreshnessUnknownMarker, listingRecheckMarker, listingRechecks, nextImprovementAction, readOnlyNextMarker, renderImprovementResult } from "./improvement-plan.js";
 
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 const DEFAULT_API = "https://deploytoagents.com";
 // Remote error messages are untrusted. Keep only in-memory values needed to
 // prevent an API or identity endpoint from reflecting a credential into logs.
@@ -69,6 +69,7 @@ Usage:
   d2a audit run [--wait] [--audit-id <id>]
   d2a action verify <id> --refresh|--audit-id <id> [--wait]
   d2a plan verify --pending [--refresh | --audit-id <id>] [--wait]
+  d2a plan verify --listings <server.json> [--project <hostname>] [--json]
   d2a report
   d2a capabilities
   d2a customer-zero
@@ -84,6 +85,7 @@ Options:
   --confirm-registry-identity  Confirm the exact Registry listing after human review; requires --url and action verify
   --executable      Skip completed, blocked, manual and review-only actions
   --pending         Check implemented actions with supported public checks
+  --listings FILE   Check public MCP metadata against a local manifest and prior identity approval
   --refresh         Request one workspace audit for technical checks
   --wait            Follow the audit for up to 5 minutes
   --audit-id <id>   Resume a specific audit without queuing work
@@ -120,7 +122,7 @@ function parseArgs(argv) {
       if (options[value.slice(2)]) throw new CliError("invalid_arguments", `${value} may be supplied only once.`, 2);
       options[value.slice(2)] = true;
     }
-    else if (["--api", "--endpoint", "--input", "--project", "--organization", "--url", "--commit", "--reason", "--depends-on", "--audit-id", ...workFlags].includes(value)) {
+    else if (["--api", "--endpoint", "--input", "--project", "--organization", "--url", "--commit", "--reason", "--depends-on", "--audit-id", "--listings", ...workFlags].includes(value)) {
       const next = argv[++index];
       if ((!next && !(value === "--group" && next === "")) || next.startsWith("--")) throw new CliError("invalid_arguments", `${value} requires a value.`, 2);
       if (value !== "--api" && value !== "--endpoint" && options[value.slice(2)] !== undefined)
@@ -509,6 +511,8 @@ async function execute(parsed) {
   const { command, args, options } = parsed;
   if (options.confirmRegistryIdentity && (command !== "action" || args[0] !== "verify" || args.length !== 2))
     throw new CliError("invalid_arguments", "--confirm-registry-identity is only supported by `d2a action verify`.", 2);
+  if (options.listings && (command !== "plan" || args.length !== 1 || args[0] !== "verify"))
+    throw new CliError("invalid_arguments", "Use --listings with plan verify.", 2);
   if (options.version) return { text: VERSION };
   if (options.help || !command) return { text: HELP };
   if (isDiscoveryWork(parsed)) return discoveryWork(parsed, {

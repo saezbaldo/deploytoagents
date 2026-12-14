@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0
+
+- Verify previously authorized MCP Registry and Glama listings with `plan verify --listings <server.json>`. Keep publication, presence, description changes and discovery outcomes separate.
+
 ## 0.6.0
 
 - Add offline evidence preview, private library history, revision-checked import, review, freeze and fork.

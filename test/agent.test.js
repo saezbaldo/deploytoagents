@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {execFile} from "node:child_process";
 import {createServer} from "node:http";
-import {mkdtemp, rm} from "node:fs/promises";
+import {mkdtemp, rm, writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -21,7 +21,7 @@ async function fixture(t) {
     name, hostname:name + ".example", productId:"p-" + name, ownershipStatus:"verified",
     verification:{token:"private-token"}, audit:{id:"old",status:"completed"},
   }));
-  const state = {apps, role:"owner", user:"tester", writes:[], actions:[
+  const state = {home, apps, role:"owner", user:"tester", writes:[], actions:[
     action("done","verified"), action("skip","dismissed"), action("review","awaiting-approval"),
     action("manual","todo","manual"), action("new"), action("active","in-progress"),
   ]};
@@ -37,7 +37,7 @@ async function fixture(t) {
     if (path === "portfolio") return send({user:{id:state.user},organization:{id:"org",role:state.role},apps});
     const app = apps.find(a => a.hostname === (body?.hostname ?? url.searchParams.get("hostname")));
     assert.ok(app);
-    if (path === "improvement-plan") return send({hostname:app.hostname, actions:state.actions, summary:{}, profileChecksNeeded:[]});
+    if (path === "improvement-plan") return send({hostname:app.hostname, actions:state.actions, summary:{}, profileChecksNeeded:[], listingVerificationVersion:state.listingVersion});
     state.writes.push({path,body});
     if (path === "audits") {
       app.audit = {id:"fresh",status:state.queued ? "queued" : "completed"};
@@ -72,6 +72,37 @@ async function fixture(t) {
   await state.bind(apps[0]);
   return state;
 }
+
+test("listings use prior assertions, send only public fields and never touch unrelated work", async t => {
+  const s = await fixture(t);
+  const remote = {type:"streamable-http",url:"https://deploytoagents.example/mcp",headers:[{value:"private-token"}]};
+  const file = join(s.home,"server.json");
+  await writeFile(file, JSON.stringify({name:"example.deploytoagents/mcp", version:"1.1.0",
+    description:"Improved", remotes:[remote], extra:"private-token"}));
+  const presence = {...action("glama","todo","directory"),listingVerification:"glama-presence"};
+  presence.execution.target = "glama";
+  const metadata = {...action("registry","todo","manual"),kind:"directory-improvement",listingVerification:"registry-description"};
+  metadata.execution.target = "mcp-registry";
+  s.actions.push(presence,metadata,{...presence,id:"dismissed",status:"dismissed"},
+    {...metadata,id:"blocked",execution:{...metadata.execution,progress:{stage:"blocked"}}});
+  const cmd = "plan verify --listings server.json";
+  await s.run(cmd,"api_upgrade_required");
+  s.listingVersion = 1;
+  await s.run(cmd+" --pending","invalid_arguments");
+  await s.run(cmd+" --refresh","invalid_arguments");
+  await s.run("plan verify --listings missing.json","invalid_arguments");
+  assert.equal(s.writes.length,0);
+  const result = await s.run(cmd);
+  assert.equal(result.state,"checks_complete");
+  assert.deepEqual(result.results.map(r=>r.id),["glama","registry"]);
+  for (const {body} of s.writes) {
+    assert.deepEqual(body.listing,{name:"example.deploytoagents/mcp",version:"1.1.0",description:"Improved",endpoint:remote.url});
+    assert.equal(body.confirmRegistryIdentity,undefined);
+    assert.equal(body.url,undefined);
+  }
+  assert.equal((await s.run(cmd)).state,"no_eligible_listings");
+  assert.equal(s.writes.length,2);
+});
 
 test("four independent project bindings preserve previous decisions and reject account drift", async t => {
   const s = await fixture(t);
