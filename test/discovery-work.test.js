@@ -22,7 +22,7 @@ async function setup(t,hostname = "example.com") {
     const route = new URL(req.url,"http://localhost");
     const org = req.headers["x-deploytoagents-organization"];
     assert.equal(req.headers.authorization,"Bearer fake");
-    s.calls.push({org,path:route.pathname});
+    s.calls.push({org,path:route.pathname,method:req.method});
     const send = (body,status=200) => {res.writeHead(status,{"Content-Type":"application/json"});res.end(JSON.stringify(body));};
     if (route.pathname.endsWith("/portfolio")) return send({user:{id:"user"},organization:{id:org,role:s.role},
       apps:[{hostname,productId:"app-"+org,name:"Example",ownershipStatus:"verified",projectLanguage:"en"}]});
@@ -34,7 +34,7 @@ async function setup(t,hostname = "example.com") {
       return send(s.views,s.viewStatus);
     }
     if (route.pathname.endsWith("/discovery")) return send({recent:s.recent});
-    if (route.pathname.endsWith("/improvement-plan")) return send({hostname,actions:s.actions});
+    if (route.pathname.endsWith("/improvement-plan")) return send({hostname,actions:s.actions,summary:{}});
     assert.equal(route.pathname,"/api/dashboard/discovery/buyer-questions");
     if (req.method === "GET") {
       if (s.missing) return send({},404);
@@ -86,6 +86,26 @@ async function setup(t,hostname = "example.com") {
 
 const site = "ab".repeat(32);
 const view = {channel:"chatgpt",guide:"demo",views:10,test:false,lastSeen:"2026-12-14T08:15:00Z"};
+
+test("brief and site views recommend tracking only for a matching uninstalled site", async t=>{
+  const s=await setup(t,"example.com");
+  s.views={hostname:"example.com",site,rows:[],truncated:false,traffic:{installed:false}};
+  for(const cmd of [["site-views"],["agent","brief"]]){
+    s.views.traffic.installed=false;
+    const output=await s.run(cmd);
+    assert.match(output.tracking.recommendation,/Enable tracking/);
+    assert.ok(!JSON.stringify(output).includes(site));
+    assert.match(await s.run(cmd,{human:true}),/Enable tracking/);
+    s.views.traffic.installed=true;
+    assert.doesNotMatch(await s.run(cmd,{human:true}),/Enable tracking/);
+  }
+  s.views.hostname="wrong.example";
+  s.views.traffic.installed=false;
+  assert.equal((await s.run(["agent","brief"])).tracking,undefined);
+  s.viewStatus=404;
+  assert.equal((await s.run(["agent","brief"])).tracking,undefined);
+  assert.equal(s.writes.length,0);
+});
 
 test("site views keep tests, non-AI sources and cohort denominators separate",async t=>{
   const s=await setup(t,"deploytoagents.com");
@@ -244,6 +264,136 @@ test("failed writes, malformed successes and connection loss never replay",async
   s.drop=true;
   await s.run(args,{error:"mutation_outcome_unknown"});
   assert.equal(s.writes.length,9);
+});
+
+test("brief returns source-derived article ideas without changing citations or writing",async t=>{
+  const s=await setup(t);
+  const page="https://guide.example/posts/best-pricing-tools?utm_source=example";
+  const run={hostname,id:"a",prompt,intentLevel:"category",surface:"api",model:"A",outcome:"not-mentioned",
+    observedAt:"2026-01-02T00:00:00Z",citations:[],sources:[page,page]};
+  s.recent=[run,{...run,id:"b",hostname:"foreign.example"},{...run,id:"c",intentLevel:"branded"},
+    {...run,id:"d",outcome:"error"},{...run,id:"e",prompt:"Other?",sources:["https://site.example/another-tool"]}];
+  const b=await s.run(["agent","brief","--question",prompt],{org:"beta"});
+  assert.equal(b.pages.length,0);
+  assert.equal(b.articleIdeas.length,1);
+  assert.equal(b.articleIdeas[0].slug,"best-pricing-tools");
+  assert.equal(b.articleIdeas[0].proposedUrl,"https://example.com/guides/best-pricing-tools");
+  assert.equal(b.articleIdeas[0].consultedOnly,1);
+  assert.equal(b.articleIdeas[0].cited,0);
+  assert.equal(s.writes.length,0);
+  assert.ok(s.calls.every(c=>c.org==="beta"));
+});
+
+function articleHistory(s) {
+  const page="https://research.example.org/posts/best-pricing-tools";
+  const other="https://research.example.org/posts/price-testing-methods";
+  const run={hostname,id:"first",prompt,promptFingerprint:"a".repeat(64),intentLevel:"category",surface:"api",
+    model:"A",outcome:"not-mentioned",observedAt:"2026-01-02T00:00:00Z",citations:[],sources:[page,page,other]};
+  const second={...run,id:"second",prompt:"How should I validate a pricing idea?",promptFingerprint:"b".repeat(64),
+    outcome:"mentioned",observedAt:"2026-01-03T00:00:00Z",citations:[page],sources:[],searchTraces:[{sources:[page]}]};
+  s.lib.rows.push(...["branded","excluded"].map(status=>({...entry,id:status,status,
+    evidence:{...evidence,text:"A "+status+" question?"}})));
+  s.recent=[second,run,run,{...run,id:"error",outcome:"error"},{...run,id:"foreign",hostname:"other.example"},
+    {...run,id:"brand",intentLevel:"branded"},...s.lib.rows.slice(1).map(row=>({...run,id:row.id,prompt:row.evidence.text}))];
+}
+
+test("articles list paginates eligible topics and show reads all their scoped evidence",async t=>{
+  const s=await setup(t);
+  articleHistory(s);
+  const first=await s.run(["articles","list","--limit","1"],{org:"beta"});
+  assert.equal(first.totalArticleIdeas,2);
+  assert.equal(first.nextOffset,1);
+  assert.deepEqual(first.articleIdeas.map(i=>i.slug),["best-pricing-tools"]);
+  const last=await s.run(["articles","list","--limit","1","--offset",String(first.nextOffset)],{org:"beta"});
+  assert.equal(last.nextOffset,null);
+  assert.equal(last.totalArticleIdeas,2);
+  assert.deepEqual(last.articleIdeas.map(i=>i.slug),["price-testing-methods"]);
+  const filter=await s.run(["articles","list","--question",s.recent[0].prompt],{org:"beta"});
+  assert.equal(filter.totalArticleIdeas,1);
+  assert.deepEqual(filter.articleIdeas[0].runs.map(r=>r.id),["second"]);
+  const show=await s.run(["articles","show","best-pricing-tools"],{org:"beta"});
+  assert.equal(show.idea.proposedUrl,"https://example.com/guides/best-pricing-tools");
+  assert.equal(show.idea.consulted,2);
+  assert.equal(show.idea.cited,1);
+  assert.deepEqual(show.observations.map(r=>[r.id,r.outcome]).sort(),[["first","not-mentioned"],["second","mentioned"]]);
+  assert.ok(show.implementation.steps.length);
+  assert.equal(show.restriction,null);
+  assert.ok(s.calls.every(c=>c.org==="beta" && c.method==="GET"));
+  assert.equal(s.writes.length,0);
+});
+
+test("website work stays visible after a different guide has been verified for each question",async t=>{
+  const s=await setup(t);
+  articleHistory(s);
+  s.actions=s.recent.slice(0,2).map(run=>({id:"guide-"+run.id,kind:"guide",title:"Previous guide",
+    status:"verified",verifiedUrl:"https://example.com/previous/"+run.id,verification:{supported:true,requiresUrl:true},
+    execution:{strategy:"guide",target:run.promptFingerprint,revision:6,progress:null}}));
+  const commands=[["agent","context"],["agent","run"],["next","--executable"],["report"],["agent","brief"]];
+  for (const args of commands) {
+    const result=await s.run(args);
+    assert.equal(result.websiteWork.available,true,args.join(" "));
+    assert.equal(result.websiteWork.totalArticleIdeas,2);
+    assert.equal(result.websiteWork.nextArticle.slug,"best-pricing-tools");
+    if(args[0]==="next"){
+      assert.equal(result.next,null);
+      assert.equal(result.nextWork.kind,"website-article");
+    }
+    if(args[1]==="brief"){
+      assert.equal(result.brief.mode,"inspect_site");
+      assert.equal(result.brief.article.slug,"best-pricing-tools");
+      assert.equal(result.brief.commands.afterDeployment,undefined);
+    }
+  }
+  const show=await s.run(["articles","show","best-pricing-tools"]);
+  assert.equal(show.observations.length,2);
+  assert.ok(show.implementation.steps.length);
+  s.role="viewer";
+  const viewer=await s.run(["agent","context"]);
+  assert.equal(viewer.websiteWork.totalArticleIdeas,2);
+  assert.equal(viewer.websiteWork.nextArticle,null);
+  assert.equal((await s.run(["articles","show","best-pricing-tools"])).restriction,"insufficient_permissions");
+  assert.ok(s.calls.every(c=>c.org==="alpha" && c.method==="GET"));
+  assert.equal(s.writes.length,0);
+});
+
+test("article commands reject malformed selectors locally and report absent ideas explicitly",async t=>{
+  const s=await setup(t);
+  for (const args of [["show","../bad-slug"],["show","bad%2fslug"],["list","--offset","-1"],
+      ["list","--offset","1.5"],["list","--url","https://example.com/guide"],
+      ["verify","some-article","--url","https://elsewhere.com/some-article"],
+      ["verify","some-article","--url","https://example.com/some-article?lang=es"],
+      ["verify","some-article","--url","https://someone@example.com/some-article"]]) {
+    await s.run(["articles",...args],{error:"invalid_arguments"});
+  }
+  assert.equal(s.calls.length,0);
+  await s.run(["articles","show","missing-topic"],{error:"article_unavailable"});
+  const empty=await s.run(["articles","list"]);
+  assert.deepEqual(empty.articleIdeas,[]);
+  assert.equal(empty.totalArticleIdeas,0);
+  assert.equal(empty.nextOffset,null);
+  assert.ok(s.calls.every(c=>c.method==="GET"));
+});
+
+test("local article progress advances next across CLI processes and stays in the selected workspace",async t=>{
+  const s=await setup(t);
+  articleHistory(s);
+  await s.run(["articles","defer","best-pricing-tools"]);
+  const next=await s.run(["next","--executable"]);
+  assert.equal(next.websiteWork.deferred,1);
+  assert.equal(next.nextWork.slug,"price-testing-methods");
+  const brief=await s.run(["agent","brief"]);
+  assert.equal(brief.articleIdeas[0].localProgress.state,"deferred");
+  assert.equal(brief.articleIdeas[1].localProgress,null);
+  assert.equal(brief.websiteWork.nextArticle.slug,"price-testing-methods");
+  assert.match(await s.run(["agent","brief"],{human:true}),/local deferred/);
+  assert.equal((await s.run(["report"],{org:"beta"})).websiteWork.deferred,0);
+  assert.match(await s.run(["articles","show","price-testing-methods"],{human:true}),/https:\/\/example.com\/guides\/price-testing-methods/);
+  await s.run(["articles","resume","best-pricing-tools"]);
+  assert.equal((await s.run(["report"])).websiteWork.deferred,0);
+  s.role="viewer";
+  for (const op of ["defer","resume","verify"])
+    await s.run(["articles",op,"best-pricing-tools"],{error:"insufficient_permissions"});
+  assert.equal(s.writes.length,0);
 });
 
 test("brief uses exact buyer intent, real negatives, ambiguous evidence and distinct workspaces",async t=>{

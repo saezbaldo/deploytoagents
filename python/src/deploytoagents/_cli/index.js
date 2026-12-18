@@ -28,7 +28,7 @@ export class DeployToAgentsClient {
   #token;
   #clientInfo;
 
-  constructor({ endpoint = DEFAULT_ENDPOINT, clientName = "deploytoagents", clientVersion = "0.8.0", token } = {}) {
+  constructor({ endpoint = DEFAULT_ENDPOINT, clientName = "deploytoagents", clientVersion = "0.9.0", token } = {}) {
     const parsed = new URL(endpoint);
     if (parsed.username || parsed.password || !(parsed.protocol === "https:" ||
         (parsed.protocol === "http:" && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1"))))

@@ -9,10 +9,10 @@ import { dirname, join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { DeployToAgentsClient } from "./index.js";
 import { agentCommand, isAgentCommand, resolveBinding, renderAgentResult } from "./agent.js";
-import { discoveryWork, workFlags, isDiscoveryWork, renderWork } from "./discovery-work.js";
+import { discoveryWork, workFlags, isDiscoveryWork, renderWork, websiteSummary } from "./discovery-work.js";
 import { actionPlanMarker, credentialOriginMatches, isDirectoryCheck, listingChecksAvailable, listingFreshnessUnknownMarker, listingRecheckMarker, listingRechecks, nextImprovementAction, readOnlyNextMarker, renderImprovementResult } from "./improvement-plan.js";
 
-const VERSION = "0.8.0";
+const VERSION = "0.9.0";
 const DEFAULT_API = "https://deploytoagents.com";
 // Remote error messages are untrusted. Keep only in-memory values needed to
 // prevent an API or identity endpoint from reflecting a credential into logs.
@@ -52,9 +52,17 @@ Usage:
   d2a init --project <hostname> [--organization <id|slug>]
   d2a agent context [--json]
   d2a agent brief [--question <exact-text>] [--limit <pages>] [--json]
+      Includes article ideas and slug suggestions from retained source URLs.
+  d2a articles list [--question <exact-text>] [--limit N] [--offset N] [--json]
+  d2a articles show <slug>       Read evidence, outline and implementation steps
+  d2a articles inspect <slug>    Check public sitemap and existing language variants
+  d2a articles verify <slug> [--url <related-primary-url>]
+                                 Check live editions and save a local receipt
+  d2a articles defer|resume <slug>  Update local editorial progress only
   d2a citations [--question <exact-text>] [--limit <pages>] [--json]
   d2a citations budget --input <scenario.json|-> [--question <exact-text>] [--json]
   d2a site-views [--channel <source>] [--guide <slug>] [--json]
+      Show views and recommend optional website tracking when installation is pending.
   d2a questions list [--library-version <N>]
   d2a questions preview --project <hostname> --input <file|-> [import defaults]
   d2a questions import --input <file|-> --revision <N> [import defaults]
@@ -65,11 +73,12 @@ Usage:
   For review use --group "" to clear the group.
   d2a agent run [--refresh | --audit-id <id>] [--wait] [--json]
   d2a next --executable
-  d2a action implemented <id> [--commit <sha>] [--url <public-url>]
+  d2a action implemented <id> [--commit <sha>] [--url <public-url> [--published-at <UTC-timestamp>]]
   d2a action block <id> --reason <reason> [--depends-on <id>]
   d2a action resume <id>
   d2a audit run [--wait] [--audit-id <id>]
   d2a action verify <id> --refresh|--audit-id <id> [--wait]
+  d2a action verify <id> --publication <final-DEV-or-Medium-URL> [--project <hostname>] [--json]
   d2a plan verify --pending [--refresh | --audit-id <id>] [--wait]
   d2a plan verify --listings <server.json> [--project <hostname>] [--json]
   d2a report
@@ -124,7 +133,7 @@ function parseArgs(argv) {
       if (options[value.slice(2)]) throw new CliError("invalid_arguments", `${value} may be supplied only once.`, 2);
       options[value.slice(2)] = true;
     }
-    else if (["--api", "--endpoint", "--input", "--project", "--organization", "--url", "--commit", "--reason", "--depends-on", "--audit-id", "--listings", ...workFlags].includes(value)) {
+    else if (["--api", "--endpoint", "--input", "--project", "--organization", "--url", "--commit", "--reason", "--depends-on", "--audit-id", "--listings", "--publication", "--published-at", ...workFlags].includes(value)) {
       const next = argv[++index];
       if ((!next && !(value === "--group" && next === "")) || next.startsWith("--")) throw new CliError("invalid_arguments", `${value} requires a value.`, 2);
       if (value !== "--api" && value !== "--endpoint" && options[value.slice(2)] !== undefined)
@@ -135,6 +144,8 @@ function parseArgs(argv) {
     else positionals.push(value);
   }
   options.api = safeOrigin(options.api);
+  if (options["published-at"] !== undefined && (positionals[0] !== "action" || positionals[1] !== "implemented"))
+    throw new CliError("invalid_arguments", "--published-at requires action implemented.", 2);
   options.endpoint ??= `${options.api}/mcp`;
   if (options.project !== undefined) options.project = projectHostname(options.project);
   if (options.organization !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(options.organization))
@@ -526,7 +537,7 @@ async function execute(parsed) {
   const agent = isAgentCommand(parsed);
   if (agent || isImprovementCommand(parsed) || (command === "plan" && !args.length)) {
     const services = {
-      CliError, projectHostname, publicEvidenceUrl, configHome: dirname(credentialsPath()),
+      CliError, projectHostname, publicEvidenceUrl, websiteSummary, configHome: dirname(credentialsPath()),
       request: (path, init) => scopedRequest(options, "/api/dashboard" + path, init),
     };
     if (agent) return agentCommand(parsed, services);

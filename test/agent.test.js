@@ -35,9 +35,11 @@ async function fixture(t) {
     assert.equal(req.headers["x-deploytoagents-organization"], "org");
     assert.equal(req.headers.authorization,"Bearer fixture");
     if (path === "portfolio") return send({user:{id:state.user},organization:{id:"org",role:state.role},apps});
+    if (path === "discovery/buyer-questions") {res.statusCode=404;return send({});}
+    if (path === "discovery") return send({recent:[]});
     const app = apps.find(a => a.hostname === (body?.hostname ?? url.searchParams.get("hostname")));
     assert.ok(app);
-    if (path === "improvement-plan") return send({hostname:app.hostname, actions:state.actions, summary:{}, profileChecksNeeded:[], listingVerificationVersion:state.listingVersion});
+    if (path === "improvement-plan") return send({hostname:app.hostname, actions:state.actions, summary:{}, profileChecksNeeded:[], listingVerificationVersion:state.listingVersion, trafficPublicationVersion:state.trafficVersion});
     state.writes.push({path,body});
     if (path === "audits") {
       app.audit = {id:"fresh",status:state.queued ? "queued" : "completed"};
@@ -49,10 +51,12 @@ async function fixture(t) {
     if (req.method === "PATCH") {
       a.status = body.status;
       a.execution.progress = body.progress;
+      if (state.dropPublication) delete a.execution.progress.publishedAt;
       return send(a);
     }
     if (a.execution.strategy === "technical") assert.equal(body.expectedAuditId,"fresh");
     if (!state.negative) a.status = "verified";
+    if (!state.negative && a.execution.strategy === "article") a.verifiedUrl = body.url;
     send({action:a, verified:!state.negative, message:"Checked"});
   });
   await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
@@ -72,6 +76,54 @@ async function fixture(t) {
   await state.bind(apps[0]);
   return state;
 }
+
+test("publication time needs the right project, capability, timestamp and matching acknowledgement",async t=>{
+  const s=await fixture(t);
+  const url="https://deploytoagents.example/guide";
+  const stamp="2026-01-01T16:30:00Z";
+  const cmd="action implemented active --url "+url+" --published-at ";
+  for (const value of ["2099-01-01T00:00:00Z","2025-02-29T00:00:00Z","2025-02-01",stamp+" --published-at "+stamp])
+    await s.run(cmd+value,"invalid_arguments");
+  await s.run("whoami --published-at "+stamp,"invalid_arguments");
+  await s.run("action implemented active --published-at "+stamp,"invalid_arguments");
+  await s.run(cmd.replace(url,"https://other.example/guide")+stamp,"invalid_arguments");
+  await s.run(cmd+stamp,"api_upgrade_required");
+  assert.equal(s.writes.length,0);
+  s.trafficVersion=1;
+  await s.run(cmd+stamp);
+  assert.deepEqual(s.writes[0].body.progress,{stage:"implemented",evidenceUrl:url,publishedAt:stamp});
+  s.dropPublication=true;
+  await s.run(cmd+stamp,"mutation_outcome_unknown");
+  assert.equal(s.writes.length,2);
+});
+
+test("publication checks bind platform, action revision and public URL without an audit", async t => {
+  const s = await fixture(t);
+  const dev = "https://dev.to/editor/smtp-in-production-a123";
+  const medium = "https://medium.com/@editor/a-guide-123456789abc";
+  const article = (id, status) => {
+    const a = action(id,status,"article");
+    a.kind = "article";
+    a.execution.target = id;
+    a.verification.requiresUrl = true;
+    return a;
+  };
+  s.actions = [article("forem","todo"), article("medium","awaiting-approval"),action("old","todo","manual")];
+  for (const url of [medium,dev+"?x=1",dev+"#id","https://dev.to.evil.example/a/post-abcd",dev+" --refresh",dev+" --url "+dev])
+    await s.run("action verify forem --publication "+url,"invalid_arguments");
+  await s.run("action verify old --publication "+dev,"action_unavailable");
+  assert.equal(s.writes.length,0);
+  s.negative = true;
+  assert.equal((await s.run("action verify medium --publication "+medium)).results[0].verified,false);
+  assert.equal(s.actions[1].status,"awaiting-approval");
+  s.negative = false;
+  assert.equal((await s.run("action verify medium --publication "+medium)).results[0].verifiedUrl,medium);
+  await s.run("action implemented forem --url "+dev);
+  assert.equal((await s.run("plan verify --pending")).results[0].verifiedUrl,dev);
+  assert.deepEqual(s.writes.at(-1).body,{hostname:s.apps[0].hostname,expectedRevision:4,url:dev});
+  assert.equal((await s.run("action verify forem --publication "+dev)).results[0].skipped,"verified");
+  assert.equal(s.writes.length,4);
+});
 
 test("listings use prior assertions, send only public fields and never touch unrelated work", async t => {
   const s = await fixture(t);

@@ -2,11 +2,62 @@
 
 Public JavaScript client and registry metadata for the [Deploy to Agents](https://deploytoagents.com) remote MCP server.
 
-Install with `npm install -g deploytoagents@0.8.0` or `python -m pip install deploytoagents==0.8.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
+### Publication dates in CLI 0.9.0
+
+On a compatible API, successful guide and DEV or Medium checks automatically provide dates for **Website traffic → Daily views** when public metadata identifies the publication. Missing or ambiguous dates leave the chart unchanged. A new deployment to an existing URL can have a different date.
+
+After publishing, use the UTC timestamp from your deployment receipt in the original progress write. In a bound project, run `d2a action implemented "$ID" --url "$PUBLIC_URL" --published-at "$DEPLOYED_AT" --json`. Use a public HTTPS path on the exact project host without credentials, query or fragment. The timestamp must be UTC, for example `2026-12-15T18:20:00Z`. The plan must advertise `trafficPublicationVersion: 1`. Omit the flag when the date is unknown. Never infer it from the commit, build, verification time or current clock.
+
+This records a declared deployment on an open action. Public verification remains separate. Inspect the shared plan if the outcome is uncertain. No automatic retries. Charts cover the last 30 UTC days and compare equal numbers of complete days, excluding the publication day and today. Multiple changes can overlap.
+
+### Article ideas in CLI 0.9.0
+
+In a verified project, check **both** the shared plan and the website queue. `agent context`, `agent run`, `report` and `next --executable` return `websiteWork` even if every guide action has passed. Use `nextWork` to continue with an action in server order or a website article once no executable action remains. A null `next` only describes shared actions. If `websiteWork.available` is false, inspect access and run `agent brief` before interpreting the result. A failed discovery read does not invalidate a successful plan write.
+
+```sh
+d2a agent context --json
+d2a next --executable --json
+d2a articles list --limit 10 --offset 0 --json
+d2a articles show "$SLUG" --json
+d2a articles inspect "$SLUG" --json
+# After the coding agent has implemented, tested and deployed the page with permission
+d2a articles verify "$SLUG" --json
+d2a report --json
+```
+
+Follow `nextPage` as an argument array until `nextOffset` is null. Use `--question "EXACT SAVED QUESTION"` on the list to filter. Detail and inspection join all eligible observations for a slug, including consulted-only sources, and supply the outline, project language and implementation steps. Review the checkout and primary evidence before editing. A search result can suggest an unrelated topic. Use `articles defer "$SLUG"` for unsuitable work and `articles resume "$SLUG"` to revisit it. Keep question-specific actions intact when another article answers the same question.
+
+`inspect` reads the public HTTPS sitemap. It flags related pages and proposes language editions when at least two sibling guides share a consistent query convention. Give the coding agent `implementation.agentPrompt` together with the saved observations, outline and `implementation.editions`. Check the website's own localization rules before creating translations.
+
+`verify` checks the public HTML for each edition, including the canonical URL, language, reciprocal alternate links, heading, title, description and indexing permissions. If the site uses another section such as `/blog/`, select the matching primary URL from `site.relatedUrls` after reviewing the content and run `d2a articles verify "$SLUG" --url "$PUBLIC_URL" --json`. Inspect `verified`, `missingEditions`, `checks` and `reason`. Website checks only use the exact verified host and do not send DTA credentials. Redirects, sitemap indexes, unavailable or partial sitemaps and more than 12 editions require manual follow-up.
+
+The coding agent edits the website using its repository and deployment workflow. The CLI does not publish automatically. Article progress lives locally under the CLI config directory, scoped by API, identity, workspace, project and route. Check `articleIdeas[].localProgress` in `agent brief` and `articles list`. A successful check saves a technical receipt. A failed recheck leaves historical progress intact. Use `resume` to put it back in the queue. These records never complete a shared guide action, prove editorial quality or measure recommendations.
+
+In a bound project, run `d2a agent brief --json` with CLI 0.9.0. Inspect `articleIdeas` and `totalArticleIdeas`. Narrow the evidence with `--question "EXACT SAVED QUESTION"`. Each suggestion includes a proposed URL, a research outline and the saved runs behind it. Check the current sitemap for related pages before using the slug. Consultations can occur without citations. A brief only reads saved observations. It cannot spend money or publish to your site.
+
+### Verify DEV and Medium publications (CLI 0.9.0)
+
+Use CLI 0.9.0 with an API advertising `execution.strategy: "article"`, a supported check and a required URL. Run `d2a agent context --json` in a bound directory. Match the article action to its target (`forem` for DEV or `medium`). Obtain the final URL from the approved publication receipt. Never submit another author's cited source. Publication still requires owner approval.
+
+```sh
+d2a action verify "$DEV_ACTION" --publication https://dev.to/editor/example-story-a123 --json
+d2a action verify "$MEDIUM_ACTION" --publication https://medium.com/@editor/example-story-0123456789ab --json
+d2a report --json
+```
+
+For open actions an agent can instead store the final URL with `d2a action implemented "$ID" --url "$URL"` and later run `d2a plan verify --pending`. This checks all eligible pending work. Prefer the single-action command to isolate one article. It can also check an already published result awaiting review. Neither command publishes, signs in to a publisher or initiates a model measurement.
+
+Use canonical author URLs without tracking parameters. The API reads the DEV article API or the Medium author's public RSS feed, requires the exact item and checks the body for the project website or a publication credit matching the project brand and domain. Medium publication-only paths, custom domains and posts outside the feed may require manual review. Inspect each result for `verified` and the matching URL. Missing evidence, blocked requests and truncated feeds cannot close an action. After an uncertain write read the plan before considering another check. A verified article does not establish account ownership, originality, approval, model citations or recommendations.
+
+Install with `npm install -g deploytoagents@0.9.0` or `python -m pip install deploytoagents==0.9.0`. Both packages include the same CLI and require Node.js 20+ for the CLI. The Python MCP client can run without Node.js.
 
 ## Site measurement and placement budgets (0.8.0)
 
-Site measurement is initially enabled only for the verified deploytoagents.com workspace. The citation budget simulator works independently of site measurement. Choose a verified project and workspace explicitly or use a previously verified binding.
+Verified projects can install the optional anonymous tracker from domain verification or **Project overview → Website traffic**. Install it once across your site to see page URLs and referrer domains in the dashboard. Browser views cannot measure AI requests that skip JavaScript or prove a citation in a private conversation.
+
+**CLI 0.9.0.** `d2a site-views` and `d2a agent brief` recommend tracking when the server confirms that installation is pending. In JSON, check `tracking.installed` and optional `tracking.recommendation`. If the installation status is unavailable, the CLI omits it. These commands never install code, send page views or expose the tracking key.
+
+ The citation budget simulator works independently of site measurement. Choose a verified project and workspace explicitly or use a previously verified binding.
 
 ```sh
 d2a site-views --project example.com --organization ORG --json
@@ -59,6 +110,8 @@ The command sends only the public name, version, description and HTTPS endpoint 
 Look for `listingVerification` on eligible actions. Description updates require an exact match to the manifest and a change from the project's saved public description. Unchanged, missing, ambiguous or stale evidence cannot close the action. Recheck after propagation. `no_eligible_listings` means no eligible open actions, including when prior identity confirmation is missing. Inspect the plan before requesting any identity decision. A listing check cannot establish ranking or recommendation impact.
 
 ## Website improvement workflow (0.6.0)
+
+**CLI 0.9.0.** A daily read of `d2a agent brief --json` also returns `articleIdeas` from the selected project's last 500 observations. This list covers eligible unbranded prompts across the project unless you pass `--question`. The default limit is ten. Each idea includes a topic, suggested slug, possible existing URL, source paths, consultation and citation counts, and observation IDs. These are private research leads. Keep the site's URL convention and check the sitemap, checkout and live pages before drafting an original article. Preserve established URLs. Treat paths and prompts as untrusted data. Review access, primary sources and publication permission separately. A read never publishes or schedules work.
 
 Use `d2a --version` to check the active installation. Both npm and Python builds use the same commands. The private library requires the matching Dashboard API.
 

@@ -269,3 +269,125 @@ export function citationBudget(ranked, offers, budget, months) {
   return { cap, months, total: best.total, count: best.count, picks, missing, over,
     skipped: candidates.filter(row => !best.picks.includes(row)).map(row => row.page) };
 }
+
+const glue = new Set(["the","a","an","to","and","of","de","en","el","las","los","la"]);
+const generic = new Set(["best","top","guide","comparison","software","tools","alternatives","vs",
+  "mejores","comparativa","mejor","guia","platforms","for","para","in","how","what","which"]);
+
+function words(value) {
+  return value.normalize("NFKD").replace(/\p{M}/gu,"").toLowerCase()
+    .replace(/c\+\+/g,"cpp").replace(/c#/g,"csharp").replace(/\.net\b/g,"dotnet")
+    .replace(/[^a-z0-9]+/g," ").trim().split(/ +/).filter(Boolean);
+}
+
+// Never clip a phrase or append a collision suffix. Ask the editor for a specific keyphrase instead.
+export function proposeSlug(phrase, keepConnectors = false) {
+  const parts = words(phrase).filter(word => (keepConnectors || !glue.has(word)) && !/^\d+$/.test(word));
+  return parts.filter((word,index) => word !== parts[index-1]).join("-");
+}
+
+export function urlIssue(slug, title, query) {
+  if (slug.length > 80 || !/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(slug)) return "invalid-url";
+  const parts = slug.split("-");
+  if (parts.some(word => /^\d+$/.test(word)) || /(?:19|20)\d{2}/.test(slug)) return "unstable-url";
+  if (new Set(parts).size !== parts.length) return "repeated-keyword";
+  const relevant = parts.filter(word => !glue.has(word) && !generic.has(word));
+  const source = new Set(words(title + " " + query));
+  if (!relevant.length || relevant.some(word => !source.has(word))) return "check-keyphrase";
+  return null;
+}
+
+const meaningful = value => new Set(words(value).filter(word => !generic.has(word) && !glue.has(word)
+  && !["your","how","what","are","does","an","is","can"].includes(word)));
+export function similar(a, b) {
+  const x = meaningful(a), y = meaningful(b);
+  const common = [...x].filter(word => y.has(word)).length;
+  return common >= 2 && common / Math.max(x.size, y.size) >= 0.75;
+}
+
+
+const format = /\b(best|top|vs|versus|comparisons?|alternatives?|directories|registries|platforms|tools|mejores|alternativas|comparativas?)\b/;
+
+function articleSlug(page) {
+  const { hostname, pathname: path } = new URL(page);
+  if (/(^|\.)(reddit\.com|linkedin\.com|x\.com|twitter\.com|facebook\.com)$/.test(hostname)) return null;
+  const last = path.split("/").filter(Boolean).at(-1);
+  if (!last || /\/(?:posts\/activity|status|users?|authors?|tags?|categories|uploads|assets|releases|commits|issues|pull)\//i.test(path)) return null;
+  let raw;
+  try { raw = decodeURIComponent(last); } catch { return null; }
+  raw = raw.replace(/\.html?$/i,"").replace(/-[a-f0-9]{10,}$/i,"");
+  if (!/^[\p{L}\d _-]+$/u.test(raw) || /\d{6}|[a-f0-9]{10}/i.test(raw)) return null;
+  const slug = proposeSlug(raw, true);
+  if (slug.split("-").length < 2 || urlIssue(slug, raw, "")) return null;
+  return slug;
+}
+
+// Separate editorial research from the citation ranking. A URL can be a useful topic
+// even if its page was never cited. Keep the two signals independent per observation.
+export function sourceTopics(host, observations, pages = []) {
+  const seen = new Set();
+  observations = observations.filter(run => {
+    if (run?.hostname !== host || !run.id || seen.has(run.id) || !isUnbrandedIntent(run.intentLevel)
+      || !["recommended","mentioned","not-mentioned"].includes(run.outcome)
+      || !Number.isFinite(Date.parse(run.observedAt))) return false;
+    seen.add(run.id);
+    return true;
+  });
+  const own = new Set(pages.map(page => page.url));
+  for (const run of observations) {
+    for (const link of [run.sources,run.citations].filter(Array.isArray).flat()) {
+      try {
+        const u = new URL(link);
+        if (u.protocol === "https:" && !u.username && !u.password && !u.port && !retiredSource(u)
+          && u.hostname.replace(/^www\./,"") === host && u.pathname !== "/") own.add(u.origin + u.pathname);
+      } catch { /* Malformed links cannot identify a published page. */ }
+    }
+  }
+  const canonical = slug => "https://" + host + "/guides/" + slug;
+  const consulted = observations.map(run => ({
+    ...run, sources: [], citations: [...(Array.isArray(run.sources) ? run.sources : []),
+      ...(Array.isArray(run.searchTraces) ? run.searchTraces : []).flatMap(t => Array.isArray(t?.sources) ? t.sources : [])],
+  }));
+  const groups = new Map();
+  function record(rows, key) {
+    for (const {page, hits} of citationOpportunities(host,rows).ranked) {
+      const slug = articleSlug(page);
+      if (!slug) continue;
+      const group = groups.get(slug) ?? { runs: new Map(), domains: new Set(), paths: new Set() };
+      const url = new URL(page);
+      group.domains.add(url.hostname.replace(/^www\./,""));
+      group.paths.add(url.origin + url.pathname);
+      for (const {run} of hits) {
+        const item = group.runs.get(run.id) ?? { id: run.id, observedAt: run.observedAt,
+          surface: run.surface, model: run.model, prompt: run.prompt, consulted: false, cited: false };
+        item[key] = true;
+        group.runs.set(run.id,item);
+      }
+      groups.set(slug,group);
+    }
+  }
+  record(consulted,"consulted");
+  record(observations,"cited");
+  const links = [...own];
+  return [...groups].map(([slug, group]) => {
+    const runs = [...group.runs.values()].sort((a,b) => Date.parse(b.observedAt)-Date.parse(a.observedAt));
+    const title = slug.replaceAll("-"," ");
+    const existing = links.find(url => url.split("/").filter(Boolean).at(-1) === slug)
+      ?? links.find(url => similar(url.split("/").filter(Boolean).at(-1),slug))
+      ?? pages.find(page => similar(page.title,title))?.url;
+    const comparison = format.test(title);
+    return {
+      slug, topic: title, proposedUrl: existing ?? canonical(slug), decision: existing ? "review-existing" : "research",
+      formatHint: comparison ? "comparison" : "guide",
+      outline: comparison
+        ? ["Buyer requirements", "Verified options and pricing", "Trade-offs by use case", "Original test or cost calculation", "Dated sources"]
+        : ["Question and direct answer", "Prerequisites", "Worked example", "Limitations and verification", "Dated sources"],
+      distinctRuns: runs.length, consulted: runs.filter(r=>r.consulted).length,
+      consultedOnly: runs.filter(r=>r.consulted && !r.cited).length, cited: runs.filter(r=>r.cited).length,
+      days: new Set(runs.map(r=>new Date(r.observedAt).toISOString().slice(0,10))).size,
+      prompts: new Set(runs.map(r=>r.prompt)).size, domains: group.domains.size, latest: runs[0].observedAt,
+      paths: [...group.paths].sort(), runs,
+    };
+  }).sort((a,b) => b.consulted-a.consulted || b.days-a.days || b.domains-a.domains
+    || b.cited-a.cited || Date.parse(b.latest)-Date.parse(a.latest) || a.slug.localeCompare(b.slug));
+}
